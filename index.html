@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PULL</title>
+<style>
+html,body{margin:0;height:100%;background:#050607;color:#d8d2c4;font-family:Impact,"Arial Narrow",sans-serif;overflow:hidden}
+canvas{display:block}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:8vw;background:rgba(5,6,7,.88)}
+h1{font-size:clamp(80px,20vw,220px);margin:0;color:#e0a100;line-height:1}
+p{font:16px/1.6 system-ui,sans-serif;max-width:60ch}
+button{font:24px Impact,sans-serif;padding:12px 24px;margin:0 12px 12px 0;background:#e0a100;border:0;cursor:pointer}
+</style></head><body>
+<div id="ui"><h1>PULL</h1>
+<p>Mine 8 red ore from the facility, then grab the yellow lever in the hub and pull it down. Get out through the north door. The Warden only moves when you aren't looking.</p>
+<p>VR: push off floors, walls and crates with your hands to move. Swing the pickaxe (right hand) into ore. Right stick turns.<br>Desktop test: WASD to move, drag to look, space to swing, E to pull.</p>
+<div><button id="vr">Enter VR</button><button id="flat">Play on desktop</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+// # wall, o ore, c crate, L lever, E exit, M Warden, P player
+const MAP=[
+"#########E#########",
+"#o...#...........o#",
+"#....#..c.....#...#",
+"#..c.....###..#...#",
+"#....#...#o...#..o#",
+"###.##...#....##.##",
+"#.....c.......c...#",
+"#.###....L....###.#",
+"#.#o#....P....#o#.#",
+"#.#.......c...#.#.#",
+"#.....###.###.....#",
+"###.###.....###.###",
+"#o....#..M..#....o#",
+"#..c.....c.....c..#",
+"#.....#..o..#.....#",
+"###################"];
+const S=3,NEED=8;
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x030405);
+scene.fog=new THREE.Fog(0x030405,3,20);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,60);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;document.body.prepend(renderer.domElement);
+const rig=new THREE.Group();scene.add(rig);rig.add(camera);
+scene.add(new THREE.AmbientLight(0x32404a,.6));
+const lamp=new THREE.PointLight(0xfff0d0,1.1,14,1.5);rig.add(lamp);
+
+const mat=c=>new THREE.MeshPhongMaterial({color:c,shininess:4});
+const boxes=[],ores=[];
+function box(x,y,z,w,h,d,m,solid=true){
+  const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);scene.add(o);
+  if(solid)o.userData.b=new THREE.Box3().setFromObject(o),boxes.push(o.userData.b);
+  return o;
+}
+const W=MAP[0].length,H=MAP.length;
+const wallA=mat(0x46545a),wallB=mat(0x3a464c),stripe=mat(0x8a6a10),crate=mat(0x5a4326),rock=mat(0x2b2724);
+box(W*S/2,-.5,H*S/2,W*S,1,H*S,mat(0x25292b));
+box(W*S/2,4.5,H*S/2,W*S,1,H*S,mat(0x15181a));
+const spawn=V(),mstart=V();let lever,door;
+MAP.forEach((row,j)=>[...row].forEach((ch,i)=>{
+  const x=(i+.5)*S,z=(j+.5)*S;
+  if(ch=='#'){box(x,2,z,S,4,S,(i+j)%2?wallA:wallB);box(x,1.6,z,S+.02,.12,S+.02,stripe,false);}
+  if(ch=='c'){box(x,.45,z,1.2,.9,1.2,crate);box(x+.2,1.2,z,.6,.6,.6,crate);}
+  if(ch=='o'){
+    const g=box(x,.6,z,1,1.2,1,rock);g.userData.hp=3;
+    for(let k=0;k<6;k++){const c=new THREE.Mesh(new THREE.OctahedronGeometry(.16),new THREE.MeshBasicMaterial({color:0xff2a2a}));
+      c.position.set(Math.cos(k)*.5,(k%3-1)*.35,Math.sin(k)*.5);g.add(c);}
+    ores.push(g);
+  }
+  if(ch=='P')spawn.set(x,0,z);
+  if(ch=='M')mstart.set(x,0,z);
+  if(ch=='L'){box(x,.5,z,.5,1,.5,wallA);lever=new THREE.Group();lever.position.set(x,1,z);scene.add(lever);
+    const rod=new THREE.Mesh(new THREE.BoxGeometry(.08,.6,.08),stripe);rod.position.y=.3;
+    const knob=new THREE.Mesh(new THREE.SphereGeometry(.13),new THREE.MeshBasicMaterial({color:0xe0a100}));knob.position.y=.62;
+    lever.add(rod,knob);lever.rotation.x=-.6;}
+  if(ch=='E'){door=box(x,2,z,S,4,.5,mat(0x6b1d1d));box(x,2,z-1.5,S,4,.2,new THREE.MeshBasicMaterial({color:0x050505}));}
+}));
+
+const warden=new THREE.Group();scene.add(warden);
+function part(w,h,d,x,y,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,0);warden.add(o);}
+const skin=mat(0x0b0b0d),eye=new THREE.MeshBasicMaterial({color:0xffffff,fog:false});
+part(.5,1.2,.3,0,1.5,skin);part(.34,.4,.3,0,2.35,skin);
+for(const s of[-1,1]){part(.12,1.7,.12,s*.4,1.15,skin);part(.14,.95,.14,s*.16,.47,skin);
+  const e=new THREE.Mesh(new THREE.SphereGeometry(.03),eye);e.position.set(s*.08,2.4,.16);warden.add(e);}
+
+const hands=[0,1].map(i=>{
+  const c=renderer.xr.getControllerGrip(i),t=renderer.xr.getController(i);rig.add(c,t);
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.08),mat(0x6b5442));scene.add(mesh);
+  const h={c,mesh,side:i?'right':'left',on:false,pad:null,anchor:V(),n:V(),pos:V()};
+  t.addEventListener('connected',e=>{h.side=e.data.handedness;h.pad=e.data.gamepad;});
+  return h;
+});
+const pick=new THREE.Group();scene.add(pick);
+const handle=new THREE.Mesh(new THREE.CylinderGeometry(.022,.022,.55),crate);handle.rotation.x=Math.PI/2;handle.position.z=-.22;
+const blade=new THREE.Mesh(new THREE.BoxGeometry(.04,.4,.06),mat(0x9aa4a8));blade.position.z=-.48;
+pick.add(handle,blade);
+
+const cv=document.createElement('canvas');cv.width=512;cv.height=96;
+const tex=new THREE.CanvasTexture(cv);
+const hud=new THREE.Mesh(new THREE.PlaneGeometry(.6,.112),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthTest:false,fog:false}));
+hud.renderOrder=9;rig.add(hud);
+let msg='',msgT=0;
+function say(t,s=3){msg=t;msgT=s;}
+function drawHud(){const g=cv.getContext('2d');g.clearRect(0,0,512,96);g.textAlign='center';g.fillStyle='#e0a100';g.font='40px Impact';
+  g.fillText(msgT>0?msg:pulled?'RUN NORTH':got>=NEED?'PULL THE LEVER':'ORE '+got+' / '+NEED,256,60);tex.needsUpdate=true;}
+
+let ac;
+function tone(f,d,type='square',v=.1,end=f){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(end,t+d);
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d);}
+
+let got=0,pulled=false,won=false,beat=0,cool=0,grace=8,turned=false;
+const vel=V(),head=V(),look=V(),last=V();let hasLast=false;
+function respawn(){rig.position.set(spawn.x-head.x+rig.position.x,0,spawn.z+1.5-head.z+rig.position.z);vel.set(0,0,0);
+  hands.forEach(h=>h.on=false);warden.position.copy(mstart);grace=8;hasLast=false;}
+rig.position.set(spawn.x,0,spawn.z+1.5);warden.position.copy(mstart);
+
+// push a sphere out of every solid box; returns true if it touched
+function collide(p,r){let hit=false;for(const b of boxes){
+  const c=b.clampPoint(p,V()),d=p.distanceTo(c);
+  if(d>=r)continue;hit=true;
+  if(d>1e-5){p.copy(c.addScaledVector(p.clone().sub(c).divideScalar(d),r));continue;}
+  let best=1e9,ax,val;
+  for(const a of['x','y','z'])for(const[edge,v]of[[b.min[a],b.min[a]-r],[b.max[a],b.max[a]+r]])
+    if(Math.abs(p[a]-edge)<best){best=Math.abs(p[a]-edge);ax=a;val=v;}
+  p[ax]=val;
+}return hit;}
+function shift(d){rig.position.add(d);head.add(d);}
+function body(){for(const[dy,r]of[[0,.18],[-.65,.25]]){
+  const p=head.clone();p.y+=dy;const q=p.clone();
+  if(collide(q,r)){const d=q.sub(p);shift(d);const n=d.normalize(),into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}}}
+
+function hitOre(tip){for(const o of ores){
+  if(!o.visible||cool>0||o.userData.b.distanceToPoint(tip)>.12)continue;
+  cool=.4;o.userData.hp--;tone(900,.12,'square',.15,300);o.scale.multiplyScalar(.9);
+  hands.forEach(h=>h.pad?.hapticActuators?.[0]?.pulse(.8,60));
+  if(o.userData.hp<=0){o.visible=false;boxes.splice(boxes.indexOf(o.userData.b),1);got++;say(got>=NEED?'PULL THE LEVER':'ORE '+got+' / '+NEED);tone(60,1.5,'sawtooth',.15,30);}
+}}
+function pull(){if(pulled)return;if(got<NEED){say('LOCKED. MINE MORE',1.5);return;}
+  pulled=true;lever.rotation.x=.9;door.visible=false;boxes.splice(boxes.indexOf(door.userData.b),1);say('RUN NORTH',4);tone(400,2,'sawtooth',.2,40);}
+
+const keys={};let yaw=0,pitch=0,swing=0;
+addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('pointermove',e=>{if(e.buttons&&!renderer.xr.isPresenting){yaw-=e.movementX*.004;pitch=Math.max(-1.3,Math.min(1.3,pitch-e.movementY*.004));}});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+const clock=new THREE.Clock(),tipLast=V();let playing=false;
+renderer.setAnimationLoop((_,frame)=>{
+  const dt=Math.min(clock.getDelta(),.033),xr=renderer.xr.isPresenting;
+  if(!playing){renderer.render(scene,camera);return;}
+  msgT-=dt;cool-=dt;grace-=dt;
+  const local=V(),q=new THREE.Quaternion();
+  if(xr){const pose=frame&&frame.getViewerPose(renderer.xr.getReferenceSpace());if(!pose)return;
+    local.copy(pose.transform.position);q.copy(pose.transform.orientation);}
+  else{local.set(0,1,0);q.setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));camera.position.copy(local);camera.quaternion.copy(q);}
+  rig.updateMatrixWorld(true);
+  head.copy(local).applyMatrix4(rig.matrixWorld);
+  q.premultiply(rig.quaternion);look.set(0,0,-1).applyQuaternion(q);
+
+  if(xr){
+    const move=V();let n=0;
+    for(const h of hands){
+      const p=h.c.getWorldPosition(V());p.sub(head).multiplyScalar(1.3).add(head);
+      const s=p.clone(),touch=collide(s,.08);
+      if(h.on){const off=p.clone().sub(h.anchor);
+        if((!touch&&off.dot(h.n)>.02)||off.length()>1)h.on=false;
+        else{move.add(off.negate());n++;}
+      }else if(touch){h.on=true;h.anchor.copy(s);h.n.copy(s).sub(p).normalize();h.pad?.hapticActuators?.[0]?.pulse(.3,20);}
+      h.pos.copy(h.on?h.anchor:s);h.mesh.position.copy(h.pos);
+      if(h.side=='right'){pick.position.copy(h.pos);h.c.getWorldQuaternion(pick.quaternion);
+        const tip=blade.getWorldPosition(V());
+        const rel=tip.clone().sub(rig.position);
+        if(rel.distanceTo(tipLast)/dt>1.2)hitOre(tip);tipLast.copy(rel);
+        if(h.pos.distanceTo(V(0,.62,0).applyMatrix4(lever.matrixWorld))<.35&&h.pad?.buttons[0]?.pressed)pull();
+        const x=h.pad?.axes[2]||0;
+        if(Math.abs(x)>.7&&!turned){const a=-Math.sign(x)*Math.PI/4;
+          rig.position.sub(head).applyAxisAngle(V(0,1,0),a).add(head);rig.rotation.y+=a;turned=true;hands.forEach(k=>k.on=false);}
+        if(Math.abs(x)<.3)turned=false;
+      }
+    }
+    if(n){move.divideScalar(n).clampLength(0,.25);shift(move);
+      vel.lerp(move.clone().divideScalar(dt),.35);vel.clampLength(0,6.5);}
+    else{vel.y-=9.8*dt;shift(vel.clone().multiplyScalar(dt));}
+  }else{
+    const f=V((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0)).normalize().applyAxisAngle(V(0,1,0),yaw);
+    vel.x=f.x*3;vel.z=f.z*3;vel.y-=9.8*dt;shift(vel.clone().multiplyScalar(dt));
+    if(keys.Space&&swing<=0){swing=.5;}swing-=dt;
+    pick.position.set(.3,-.25,-.4).applyQuaternion(q).add(head);pick.quaternion.copy(q);
+    if(swing>0){pick.rotateX(-Math.sin(swing*6.28)*1.2);hitOre(head.clone().addScaledVector(look,1));}
+    if(keys.KeyE&&head.distanceTo(lever.position)<2)pull();
+  }
+  body();
+
+  lamp.position.copy(rig.worldToLocal(head.clone()));
+  hud.position.copy(rig.worldToLocal(head.clone().add(look).add(V(0,-.3,0))));
+  hud.quaternion.copy(rig.quaternion).invert().multiply(q);
+
+  const to=warden.position.clone().sub(head).setY(0),dist=to.length();
+  const seen=look.clone().setY(0).normalize().dot(to.normalize())>.6&&dist<16;
+  if(!won&&grace<=0&&!seen){warden.position.addScaledVector(to,-(1+got*.13+(pulled?.8:0))*dt);}
+  warden.lookAt(head.x,0,head.z);
+  beat-=dt;
+  if(beat<=0&&dist<14){tone(55,.18,'sine',.5,35);beat=.25+dist*.07;}
+  if(!won&&grace<=0&&dist<.8){tone(1200,1,'sawtooth',.3,80);say('IT TOOK YOU',3);respawn();}
+  if(!won&&pulled&&head.z<S*.8){won=true;say('YOU GOT OUT',1e9);warden.visible=false;}
+  drawHud();renderer.render(scene,camera);
+});
+
+function start(){ac=ac||new AudioContext();playing=true;ui.style.display='none';say('FIND THE RED ORE',5);}
+flat.onclick=start;
+vr.onclick=async()=>{
+  try{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+    renderer.xr.setReferenceSpaceType('local-floor');await renderer.xr.setSession(s);start();
+    s.addEventListener('end',()=>{playing=false;ui.style.display='flex';});
+  }catch(e){vr.textContent='VR not available here';}
+};
+</script></body></html>
